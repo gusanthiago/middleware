@@ -1,7 +1,7 @@
 import type {
   ComponentsObject,
-  ContentObject as OASContentObject,
   HeadersObject,
+  ContentObject as OASContentObject,
   OpenAPIObject,
   OperationObject,
   ParameterLocation,
@@ -12,15 +12,15 @@ import type {
   ResponsesObject,
   SchemaObject,
 } from 'openapi3-ts/oas31'
-import type { ContentObject, RouteConfig, RouteSchema } from './route-config'
+import type { ContentObject, RouteConfig, RouteSchema } from './route-config.ts'
 import type {
   JSONSchema,
   JSONSchemaTarget,
   SchemaKind,
   StandardOpenAPISchema,
-} from './standard-schema'
-import { isStandardJSONSchema, toJSONSchema } from './standard-schema'
-import { stableStringify, toArray } from './utils'
+} from './standard-schema.ts'
+import { isStandardJSONSchema, toJSONSchema } from './standard-schema.ts'
+import { stableStringify, toArray } from './utils.ts'
 
 /**
  * JSON Schema dialects to try per OpenAPI version, in order. 3.1 is draft-2020-12 already; 3.0
@@ -31,14 +31,14 @@ export const TARGETS: Record<'3.0' | '3.1', JSONSchemaTarget[]> = {
   '3.1': ['draft-2020-12'],
 }
 
-export type OpenAPIObjectConfig = Omit<OpenAPIObject, 'paths' | 'components' | 'webhooks'>
+export type OpenAPIObjectConfig = Omit<OpenAPIObject, 'components' | 'paths' | 'webhooks'>
 
 export type ComponentType = keyof ComponentsObject
 
 export type Definition =
-  | { type: 'schema'; name: string; schema: StandardOpenAPISchema }
-  | { type: 'component'; componentType: ComponentType; name: string; component: object }
-  | { type: 'route'; route: RouteConfig }
+  | { component: object; componentType: ComponentType; name: string; type: 'component' }
+  | { name: string; schema: StandardOpenAPISchema; type: 'schema' }
+  | { route: RouteConfig; type: 'route' }
   | { type: 'webhook'; webhook: RouteConfig }
 
 /** What a document is built from. Sub-apps merge by copying definitions across. */
@@ -47,7 +47,7 @@ export class OpenAPIRegistry {
 
   /** Names a schema so every use of it becomes a `$ref` into `components.schemas`. */
   register<S extends StandardOpenAPISchema>(name: string, schema: S): S {
-    this.definitions.push({ type: 'schema', name, schema })
+    this.definitions.push({ name, schema, type: 'schema' })
     return schema
   }
 
@@ -56,8 +56,16 @@ export class OpenAPIRegistry {
     name: string,
     component: object
   ): { name: string; ref: ReferenceObject } {
-    this.definitions.push({ type: 'component', componentType, name, component })
-    return { name, ref: { $ref: `#/components/${componentType}/${name}` } }
+    this.definitions.push({
+      component,
+      componentType,
+      name,
+      type: 'component',
+    })
+    return {
+      name,
+      ref: { $ref: `#/components/${componentType}/${name}` },
+    }
   }
 
   registerParameter(name: string, parameter: ParameterObject): ReferenceObject {
@@ -65,7 +73,7 @@ export class OpenAPIRegistry {
   }
 
   registerPath(route: RouteConfig): void {
-    this.definitions.push({ type: 'route', route })
+    this.definitions.push({ route, type: 'route' })
   }
 
   registerWebhook(webhook: RouteConfig): void {
@@ -80,12 +88,12 @@ const PARAMETER_SOURCES = [
   ['cookies', 'cookie'],
 ] as const satisfies readonly (readonly [string, ParameterLocation])[]
 
-export const generateDocument = (
+export function generateDocument(
   definitions: Definition[],
   config: OpenAPIObjectConfig,
   version: '3.0' | '3.1',
   targetOverride?: JSONSchemaTarget[]
-): OpenAPIObject => {
+): OpenAPIObject {
   const builder = new DocumentBuilder(targetOverride ?? TARGETS[version])
 
   // Named schemas first, so a route that uses one already sees the `$ref`.
@@ -97,9 +105,9 @@ export const generateDocument = (
 
   builder.link()
 
-  const components: ComponentsObject = {}
-  const paths: PathsObject = {}
-  const webhooks: PathsObject = {}
+  const components: ComponentsObject = {},
+    paths: PathsObject = {},
+    webhooks: PathsObject = {}
 
   for (const definition of definitions) {
     if (definition.type === 'component') {
@@ -113,7 +121,10 @@ export const generateDocument = (
   }
 
   if (Object.keys(builder.schemas).length > 0) {
-    components.schemas = { ...builder.schemas, ...components.schemas }
+    components.schemas = {
+      ...builder.schemas,
+      ...components.schemas,
+    }
   }
 
   return {
@@ -125,32 +136,34 @@ export const generateDocument = (
   }
 }
 
-const addOperation = (paths: PathsObject, route: RouteConfig, builder: DocumentBuilder): void => {
+function addOperation(paths: PathsObject, route: RouteConfig, builder: DocumentBuilder): void {
   // Whatever is not consumed here is an OpenAPI operation field, copied through as-is.
-  const { method, path, request, responses, middleware, hide, ...rest } = route
-  const operation: OperationObject = { ...rest, responses: responsesOf(responses, builder) }
-
-  // A request describes what the client sends, so its schemas are read as input.
-  const parameters = PARAMETER_SOURCES.flatMap(([key, location]) =>
-    toArray(request?.[key]).flatMap((schema) => builder.parameters(schema, 'input', location))
-  )
+  const { hide, method, middleware, path, request, responses, ...rest } = route,
+    operation: OperationObject = {
+      ...rest,
+      responses: responsesOf(responses, builder),
+    },
+    // A request describes what the client sends, so its schemas are read as input.
+    parameters = PARAMETER_SOURCES.flatMap(([key, location]) =>
+      toArray(request?.[key]).flatMap((schema) => builder.parameters(schema, 'input', location))
+    )
   if (parameters.length > 0) {
     operation.parameters = parameters
   }
 
   if (request?.body) {
     const { content, ...body } = request.body
-    operation.requestBody = { ...body, content: builder.content(content, 'input') }
+    operation.requestBody = {
+      ...body,
+      content: builder.content(content, 'input'),
+    }
   }
 
   const pathItem = (paths[path] ??= {})
   pathItem[method] = operation
 }
 
-const responsesOf = (
-  configs: RouteConfig['responses'],
-  builder: DocumentBuilder
-): ResponsesObject => {
+function responsesOf(configs: RouteConfig['responses'], builder: DocumentBuilder): ResponsesObject {
   const responses: ResponsesObject = {}
 
   for (const [status, config] of Object.entries(configs)) {
@@ -175,10 +188,10 @@ const responsesOf = (
   return responses
 }
 
-type SplitProperty = {
+interface SplitProperty {
+  description?: string
   name: string
   required: boolean
-  description?: string
   schema: SchemaObject
 }
 
@@ -188,49 +201,87 @@ type SplitProperty = {
  */
 class DocumentBuilder {
   readonly schemas: Record<string, JSONSchema> = {}
+  readonly #byKey = new Map<string, string>()
+  readonly #named = new Map<StandardOpenAPISchema, Record<SchemaKind, string>>()
   /** Component name -> a stable key for the schema as emitted, before its `$ref`s were rewritten. */
   readonly #sources = new Map<string, string>()
-  readonly #named = new Map<StandardOpenAPISchema, Record<SchemaKind, string>>()
-  readonly #byKey = new Map<string, string>()
+  readonly #targets: JSONSchemaTarget[]
 
-  constructor(private readonly targets: JSONSchemaTarget[]) {}
+  constructor(targets: JSONSchemaTarget[]) {
+    this.#targets = targets
+  }
 
-  /** A schema whose input and output differ needs two components; otherwise one is enough. */
-  name(name: string, schema: StandardOpenAPISchema): void {
-    const output = this.#convert(schema, 'output')
-    const input = this.#convert(schema, 'input')
-    const outputKey = canonicalSchemaKey(output)
-    const inputKey = canonicalSchemaKey(input)
+  content(content: ContentObject, kind: SchemaKind): OASContentObject {
+    return Object.fromEntries(
+      Object.entries(content).flatMap(([mediaType, media]) =>
+        media
+          ? [
+              [
+                mediaType,
+                {
+                  ...media,
+                  schema: this.schema(media.schema, kind),
+                },
+              ],
+            ]
+          : []
+      )
+    )
+  }
 
-    const outputName = this.#nameFor(name, output, outputKey)
-    const inputName =
-      inputKey === outputKey ? outputName : this.#nameFor(`${name}Input`, input, inputKey)
-
-    this.#named.set(schema, { input: inputName, output: outputName })
+  headers(schema: StandardOpenAPISchema, kind: SchemaKind): HeadersObject {
+    return Object.fromEntries(this.#split(schema, kind).map(({ name, ...rest }) => [name, rest]))
   }
 
   /** Rewrite nested copies of named schemas into `$ref`s. */
   link(): void {
     for (const names of this.#named.values()) {
-      const jsonInput = this.schemas[names.input]
-      const jsonOutput = this.schemas[names.output]
-      if (jsonInput && isCompoundSchema(jsonInput)) {
+      const jsonInput = this.schemas[names.input] as JSONSchema | undefined,
+        jsonOutput = this.schemas[names.output] as JSONSchema | undefined
+      if (jsonInput != null && isCompoundSchema(jsonInput)) {
         this.#byKey.set(canonicalSchemaKey(jsonInput), names.input)
       }
-      if (jsonOutput && isCompoundSchema(jsonOutput)) {
+      if (jsonOutput != null && isCompoundSchema(jsonOutput)) {
         this.#byKey.set(canonicalSchemaKey(jsonOutput), names.output)
       }
     }
 
     for (const name of Object.keys(this.schemas)) {
-      const json = this.schemas[name]
-      if (json) {
+      const json = this.schemas[name] as JSONSchema | undefined
+      if (json != null) {
         this.schemas[name] = this.#refify(json, true)
       }
     }
   }
 
-  schema(schema: RouteSchema, kind: SchemaKind): SchemaObject | ReferenceObject {
+  /** A schema whose input and output differ needs two components; otherwise one is enough. */
+  name(name: string, schema: StandardOpenAPISchema): void {
+    const output = this.#convert(schema, 'output'),
+      input = this.#convert(schema, 'input'),
+      outputKey = canonicalSchemaKey(output),
+      inputKey = canonicalSchemaKey(input),
+      outputName = this.#nameFor(name, output, outputKey),
+      inputName =
+        inputKey === outputKey ? outputName : this.#nameFor(`${name}Input`, input, inputKey)
+
+    this.#named.set(schema, { input: inputName, output: outputName })
+  }
+
+  /** Splits an object schema into one parameter per property, keeping optionality (path params are always required). */
+  parameters(
+    schema: StandardOpenAPISchema,
+    kind: SchemaKind,
+    location: ParameterLocation
+  ): ParameterObject[] {
+    return this.#split(schema, kind).map(({ name, required, ...rest }) => ({
+      in: location,
+      name,
+      required: location === 'path' ? true : required,
+      ...rest,
+    }))
+  }
+
+  schema(schema: RouteSchema, kind: SchemaKind): ReferenceObject | SchemaObject {
     if (!isStandardJSONSchema(schema)) {
       return schema
     }
@@ -240,52 +291,67 @@ class DocumentBuilder {
       return { $ref: `#/components/schemas/${named[kind]}` }
     }
 
-    return this.#refify(this.#convert(schema, kind), false) as SchemaObject
-  }
-
-  content(content: ContentObject, kind: SchemaKind): OASContentObject {
-    return Object.fromEntries(
-      Object.entries(content).flatMap(([mediaType, media]) =>
-        media ? [[mediaType, { ...media, schema: this.schema(media.schema, kind) }]] : []
-      )
-    ) as OASContentObject
-  }
-
-  /** Splits an object schema into one parameter per property, keeping optionality. */
-  parameters(
-    schema: StandardOpenAPISchema,
-    kind: SchemaKind,
-    location: ParameterLocation
-  ): ParameterObject[] {
-    return this.#split(schema, kind).map(({ name, ...rest }) => ({ in: location, name, ...rest }))
-  }
-
-  headers(schema: StandardOpenAPISchema, kind: SchemaKind): HeadersObject {
-    return Object.fromEntries(this.#split(schema, kind).map(({ name, ...rest }) => [name, rest]))
-  }
-
-  /** One entry per property of an object schema, in the shape parameters and headers share. */
-  #split(schema: StandardOpenAPISchema, kind: SchemaKind): SplitProperty[] {
-    const converted = this.#refify(this.#convert(schema, kind), true)
-    // Parameters and headers have nowhere to put a `$ref`, so read through a hoisted component.
-    const hoisted = componentRefName(converted)
-    const jsonSchema = hoisted ? (this.schemas[hoisted] ?? converted) : converted
-
-    const properties = (jsonSchema['properties'] ?? {}) as Record<string, JSONSchema>
-    const required = new Set((jsonSchema['required'] ?? []) as string[])
-
-    return Object.entries(properties).map(([name, property]) => ({
-      name,
-      required: required.has(name),
-      ...(typeof property['description'] === 'string'
-        ? { description: property['description'] }
-        : {}),
-      schema: property as SchemaObject,
-    }))
+    return this.#refify(this.#convert(schema, kind), false)
   }
 
   #convert(schema: StandardOpenAPISchema, kind: SchemaKind): JSONSchema {
-    return this.#hoistDefs(toJSONSchema(schema, kind, this.targets))
+    return this.#hoistDefs(toJSONSchema(schema, kind, this.#targets))
+  }
+
+  /** Moves emitted `$defs` into `components.schemas` and repoints the `$ref`s at them. */
+  #hoistDefs(root: JSONSchema): JSONSchema {
+    const { $defs, definitions, ...rest } = root,
+      defs = {
+        ...(definitions as Record<string, JSONSchema> | undefined),
+        ...($defs as Record<string, JSONSchema> | undefined),
+      },
+      entries = Object.entries(defs)
+    if (entries.length === 0) {
+      return rest
+    }
+
+    // Reserve names before rewriting: a def may reference another def, including itself.
+    const names = new Map(
+        entries.map(([key, def]) => [key, this.#reserve(key, stableStringify(def))])
+      ),
+      rewrite = (value: unknown): unknown => {
+        if (Array.isArray(value)) {
+          return value.map(rewrite)
+        }
+        if (value === null || typeof value !== 'object') {
+          return value
+        }
+        return Object.fromEntries(
+          Object.entries(value as Record<string, unknown>).map(([key, child]) => {
+            const pointer =
+                key === '$ref' && typeof child === 'string' ? defPointerKey(child) : undefined,
+              target = pointer === undefined ? undefined : names.get(pointer)
+            return target !== undefined && target.length > 0
+              ? [key, `#/components/schemas/${target}`]
+              : [key, rewrite(child)]
+          })
+        )
+      }
+
+    for (const [key, def] of entries) {
+      const name = names.get(key)
+      if (name !== undefined && name.length > 0) {
+        this.schemas[name] = rewrite(def) as JSONSchema
+      }
+    }
+
+    return rewrite(rest) as JSONSchema
+  }
+
+  #nameFor(preferred: string, converted: JSONSchema, key: string): string {
+    // `#hoistDefs` may have hoisted the whole schema already — reuse that component.
+    const hoisted = componentRefName(converted)
+    if (hoisted !== undefined && hoisted.length > 0) {
+      return hoisted
+    }
+    const name = this.#reserve(preferred, key)
+    this.schemas[name] = converted
+    return name
   }
 
   #refify(value: JSONSchema, skipRoot: boolean): JSONSchema {
@@ -301,9 +367,9 @@ class DocumentBuilder {
         return node
       }
 
-      if (!(isRoot && skipRoot)) {
+      if (!(isRoot && skipRoot) && isCompoundSchema(node as JSONSchema)) {
         const name = this.#byKey.get(canonicalSchemaKey(node))
-        if (name) {
+        if (name !== undefined && name.length > 0) {
           return { $ref: `#/components/schemas/${name}` }
         }
       }
@@ -319,50 +385,6 @@ class DocumentBuilder {
     return walk(value, true) as JSONSchema
   }
 
-  /** Moves emitted `$defs` into `components.schemas` and repoints the `$ref`s at them. */
-  #hoistDefs(root: JSONSchema): JSONSchema {
-    const { $defs, definitions, ...rest } = root
-    const defs = {
-      ...(definitions as Record<string, JSONSchema> | undefined),
-      ...($defs as Record<string, JSONSchema> | undefined),
-    }
-    const entries = Object.entries(defs)
-    if (entries.length === 0) {
-      return rest
-    }
-
-    // Reserve names before rewriting: a def may reference another def, including itself.
-    const names = new Map(
-      entries.map(([key, def]) => [key, this.#reserve(key, stableStringify(def))])
-    )
-
-    const rewrite = (value: unknown): unknown => {
-      if (Array.isArray(value)) {
-        return value.map(rewrite)
-      }
-      if (value === null || typeof value !== 'object') {
-        return value
-      }
-      return Object.fromEntries(
-        Object.entries(value as Record<string, unknown>).map(([key, child]) => {
-          const pointer =
-            key === '$ref' && typeof child === 'string' ? defPointerKey(child) : undefined
-          const target = pointer === undefined ? undefined : names.get(pointer)
-          return target ? [key, `#/components/schemas/${target}`] : [key, rewrite(child)]
-        })
-      )
-    }
-
-    for (const [key, def] of entries) {
-      const name = names.get(key)
-      if (name) {
-        this.schemas[name] = rewrite(def) as JSONSchema
-      }
-    }
-
-    return rewrite(rest) as JSONSchema
-  }
-
   /** `preferred`, or `preferred` with a counter once a different schema has taken it. */
   #reserve(preferred: string, key: string): string {
     let candidate = preferred
@@ -376,20 +398,29 @@ class DocumentBuilder {
     }
   }
 
-  #nameFor(preferred: string, converted: JSONSchema, key: string): string {
-    // `#hoistDefs` may have hoisted the whole schema already — reuse that component.
-    const hoisted = componentRefName(converted)
-    if (hoisted) {
-      return hoisted
-    }
-    const name = this.#reserve(preferred, key)
-    this.schemas[name] = converted
-    return name
+  /** One entry per property of an object schema, in the shape parameters and headers share. */
+  #split(schema: StandardOpenAPISchema, kind: SchemaKind): SplitProperty[] {
+    const converted = this.#refify(this.#convert(schema, kind), true),
+      // Parameters and headers have nowhere to put a `$ref`, so read through a hoisted component.
+      hoisted = componentRefName(converted),
+      jsonSchema =
+        hoisted !== undefined && hoisted.length > 0
+          ? (this.schemas[hoisted] ?? converted)
+          : converted,
+      properties = (jsonSchema.properties ?? {}) as Record<string, JSONSchema>,
+      required = new Set((jsonSchema.required ?? []) as string[])
+
+    return Object.entries(properties).map(([name, property]) => ({
+      name,
+      required: required.has(name),
+      ...(typeof property.description === 'string' ? { description: property.description } : {}),
+      schema: property,
+    }))
   }
 }
 
 /** The key a `#/$defs/Name` or `#/definitions/Name` pointer refers to, if it is one. */
-const defPointerKey = (ref: string): string | undefined => {
+function defPointerKey(ref: string): string | undefined {
   for (const prefix of ['#/$defs/', '#/definitions/']) {
     if (ref.startsWith(prefix)) {
       return decodeURIComponent(ref.slice(prefix.length))
@@ -400,17 +431,18 @@ const defPointerKey = (ref: string): string | undefined => {
   return undefined
 }
 
-const componentRefName = (jsonSchema: JSONSchema): string | undefined => {
-  const ref = jsonSchema['$ref']
-  const prefix = '#/components/schemas/'
+function componentRefName(jsonSchema: JSONSchema): string | undefined {
+  const ref = jsonSchema.$ref,
+    prefix = '#/components/schemas/'
   return typeof ref === 'string' && ref.startsWith(prefix) ? ref.slice(prefix.length) : undefined
 }
 
 /** Ignores `additionalProperties: false` so Zod input/output of the same shape share a component. */
-const canonicalSchemaKey = (value: unknown): string =>
-  stableStringify(omitFalseAdditionalProperties(value))
+function canonicalSchemaKey(value: unknown): string {
+  return stableStringify(omitFalseAdditionalProperties(value))
+}
 
-const omitFalseAdditionalProperties = (value: unknown): unknown => {
+function omitFalseAdditionalProperties(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(omitFalseAdditionalProperties)
   }
@@ -427,11 +459,14 @@ const omitFalseAdditionalProperties = (value: unknown): unknown => {
 }
 
 /** Nested `$ref`s are only rewritten for object/array/combinator schemas, not primitives. */
-const isCompoundSchema = (schema: JSONSchema): boolean =>
-  schema['type'] === 'object' ||
-  schema['type'] === 'array' ||
-  schema['properties'] != null ||
-  schema['items'] != null ||
-  Array.isArray(schema['allOf']) ||
-  Array.isArray(schema['anyOf']) ||
-  Array.isArray(schema['oneOf'])
+function isCompoundSchema(schema: JSONSchema): boolean {
+  return (
+    schema.type === 'object' ||
+    schema.type === 'array' ||
+    schema.properties != null ||
+    schema.items != null ||
+    Array.isArray(schema.allOf) ||
+    Array.isArray(schema.anyOf) ||
+    Array.isArray(schema.oneOf)
+  )
+}

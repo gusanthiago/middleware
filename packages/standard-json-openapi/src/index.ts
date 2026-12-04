@@ -1,7 +1,5 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { sValidator } from '@hono/standard-validator'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
-import { Hono } from 'hono'
 import type {
   Context,
   Env,
@@ -15,6 +13,7 @@ import type {
   TypedResponse,
   ValidationTargets,
 } from 'hono'
+import { Hono } from 'hono'
 import type { MergePath, MergeSchemaPath } from 'hono/types'
 import type {
   ClientErrorStatusCode,
@@ -28,19 +27,19 @@ import type { JSONParsed, RemoveBlankRecord } from 'hono/utils/types'
 import { mergePath } from 'hono/utils/url'
 import type { OpenAPIObject } from 'openapi3-ts/oas30'
 import type { OpenAPIObject as OpenAPIV31Object } from 'openapi3-ts/oas31'
-import type { OpenAPIObjectConfig } from './generator'
-import { OpenAPIRegistry, TARGETS, generateDocument } from './generator'
-import type { ContentObject, MediaTypeObject, RequestBody, RouteConfig } from './route-config'
-import type { JSONSchemaTarget, StandardOpenAPISchema } from './standard-schema'
-import { isStandardJSONSchema } from './standard-schema'
+import type { OpenAPIObjectConfig } from './generator.ts'
+import { generateDocument, OpenAPIRegistry, TARGETS } from './generator.ts'
+import type { ContentObject, MediaTypeObject, RequestBody, RouteConfig } from './route-config.ts'
+import type { JSONSchemaTarget, StandardOpenAPISchema } from './standard-schema.ts'
+import { isStandardJSONSchema } from './standard-schema.ts'
 import type {
   AsArray,
   HasUndefined,
   MaybePromise,
   MiddlewareToHandlerType,
   OfHandlerType,
-} from './utils'
-import { toArray } from './utils'
+} from './utils.ts'
+import { toArray } from './utils.ts'
 
 /**
  * Every supported library — Zod 4 included — reports its two faces through `~standard.types`,
@@ -61,7 +60,7 @@ type IsJson<T> = T extends string
 
 type IsForm<T> = T extends string
   ? T extends
-      `multipart/form-data${infer _Rest}` | `application/x-www-form-urlencoded${infer _Rest}`
+      `application/x-www-form-urlencoded${infer _Rest}` | `multipart/form-data${infer _Rest}`
     ? 'form'
     : never
   : never
@@ -80,9 +79,11 @@ type ReturnJsonOrTextOrResponse<
       : Response
   : never
 
+type EmptyObject = Record<never, never>
+
 type RequestPart<R extends RouteConfig, Part extends string> = Part extends keyof R['request']
   ? R['request'][Part]
-  : {}
+  : EmptyObject
 
 type InputTypeBase<
   R extends RouteConfig,
@@ -104,14 +105,14 @@ type InputTypeBase<
         }
         out: { [K in Type]: InferOutput<RequestPart<R, Part>> }
       }
-    : {}
-  : {}
+    : EmptyObject
+  : EmptyObject
 
 type InputTypeJson<R extends RouteConfig> = R['request'] extends RequestTypes
   ? R['request']['body'] extends RequestBody
     ? R['request']['body']['content'] extends ContentObject
       ? IsJson<keyof R['request']['body']['content']> extends never
-        ? {}
+        ? EmptyObject
         : R['request']['body']['content'][keyof R['request']['body']['content']] extends Record<
               'schema',
               StandardOpenAPISchema
@@ -128,16 +129,16 @@ type InputTypeJson<R extends RouteConfig> = R['request'] extends RequestTypes
                 >
               }
             }
-          : {}
-      : {}
-    : {}
-  : {}
+          : EmptyObject
+      : EmptyObject
+    : EmptyObject
+  : EmptyObject
 
 type InputTypeForm<R extends RouteConfig> = R['request'] extends RequestTypes
   ? R['request']['body'] extends RequestBody
     ? R['request']['body']['content'] extends ContentObject
       ? IsForm<keyof R['request']['body']['content']> extends never
-        ? {}
+        ? EmptyObject
         : R['request']['body']['content'][keyof R['request']['body']['content']] extends Record<
               'schema',
               StandardOpenAPISchema
@@ -154,10 +155,10 @@ type InputTypeForm<R extends RouteConfig> = R['request'] extends RequestTypes
                 >
               }
             }
-          : {}
-      : {}
-    : {}
-  : {}
+          : EmptyObject
+      : EmptyObject
+    : EmptyObject
+  : EmptyObject
 
 type InputTypeParam<R extends RouteConfig> = InputTypeBase<R, 'params', 'param'>
 type InputTypeQuery<R extends RouteConfig> = InputTypeBase<R, 'query', 'query'>
@@ -172,7 +173,7 @@ type ExtractContent<T> = T extends {
     : never
   : never
 
-type StatusCodeRangeDefinitions = {
+interface StatusCodeRangeDefinitions {
   '1XX': InfoStatusCode
   '2XX': SuccessStatusCode
   '3XX': RedirectStatusCode
@@ -185,17 +186,6 @@ type ExtractStatusCode<T extends RouteConfigStatusCode> = T extends keyof Status
   : T
 type DefinedStatusCodes<R extends RouteConfig> = keyof R['responses'] & RouteConfigStatusCode
 export type RouteConfigToTypedResponse<R extends RouteConfig> =
-  | {
-      [Status in DefinedStatusCodes<R>]: R['responses'][Status] extends { content: infer Content }
-        ? undefined extends Content
-          ? never
-          : ReturnJsonOrTextOrResponse<
-              keyof R['responses'][Status]['content'],
-              ExtractContent<R['responses'][Status]['content']>,
-              Status
-            >
-        : TypedResponse<{}, ExtractStatusCode<Status>, string>
-    }[DefinedStatusCodes<R>]
   | ('default' extends keyof R['responses']
       ? R['responses']['default'] extends { content: infer Content }
         ? undefined extends Content
@@ -205,30 +195,45 @@ export type RouteConfigToTypedResponse<R extends RouteConfig> =
               ExtractContent<Content>,
               Exclude<StatusCode, ExtractStatusCode<DefinedStatusCodes<R>>>
             >
-        : TypedResponse<{}, Exclude<StatusCode, ExtractStatusCode<DefinedStatusCodes<R>>>, string>
+        : TypedResponse<
+            EmptyObject,
+            Exclude<StatusCode, ExtractStatusCode<DefinedStatusCodes<R>>>,
+            string
+          >
       : never)
+  | {
+      [Status in DefinedStatusCodes<R>]: R['responses'][Status] extends { content: infer Content }
+        ? undefined extends Content
+          ? never
+          : ReturnJsonOrTextOrResponse<
+              keyof R['responses'][Status]['content'],
+              ExtractContent<R['responses'][Status]['content']>,
+              Status
+            >
+        : TypedResponse<EmptyObject, ExtractStatusCode<Status>, string>
+    }[DefinedStatusCodes<R>]
 
 export type Hook<T, E extends Env, P extends string, R> = (
-  result: { target: keyof ValidationTargets } & (
+  result: (
     | {
-        success: true
         data: T
-      }
-    | {
-        success: false
         // Whatever library the schema came from, failures arrive as Standard Schema issues.
         error: readonly StandardSchemaV1.Issue[]
-        data: T
+        success: false
       }
-  ),
+    | {
+        data: T
+        success: true
+      }
+  ) & { target: keyof ValidationTargets },
   c: Context<E, P>
 ) => R
 
-type ConvertPathType<T extends string> = T extends `${infer Start}/{${infer Param}}${infer Rest}`
-  ? `${Start}/:${Param}${ConvertPathType<Rest>}`
+type ConvertPathType<T extends string> = T extends `${infer Start}{${infer Param}}${infer Rest}`
+  ? `${Start}:${Param}${ConvertPathType<Rest>}`
   : T
 
-export type OpenAPIHonoOptions<E extends Env> = {
+export interface OpenAPIHonoOptions<E extends Env> {
   defaultHook?: Hook<any, E, any, any>
   /**
    * JSON Schema dialects to try when asking a schema library to describe itself. Defaults try
@@ -261,18 +266,13 @@ export type RouteHook<
   E extends Env = RouteConfigToEnv<R>,
   I extends Input = ComputeInput<R>,
   P extends string = ConvertPathType<R['path']>,
-> = Hook<
-  I,
-  E,
-  P,
-  RouteConfigToTypedResponse<R> | Response | Promise<Response> | undefined
->
+> = Hook<I, E, P, Promise<Response> | Response | RouteConfigToTypedResponse<R> | undefined>
 
 export type OpenAPIObjectConfigure<E extends Env, P extends string> =
-  OpenAPIObjectConfig | ((context: Context<E, P>) => OpenAPIObjectConfig)
+  ((context: Context<E, P>) => OpenAPIObjectConfig) | OpenAPIObjectConfig
 
 /** Per-call options for document generation. */
-export type OpenAPIDocumentOptions = {
+export interface OpenAPIDocumentOptions {
   /**
    * JSON Schema dialects to try for this document. Overrides the app's `jsonSchemaTargets` for
    * the matching OpenAPI version.
@@ -281,12 +281,12 @@ export type OpenAPIDocumentOptions = {
 }
 
 // All request input types (param, query, header, cookie, form, json) merged for a route.
-type ComputeInput<R extends RouteConfig> = InputTypeParam<R> &
-  InputTypeQuery<R> &
-  InputTypeHeader<R> &
-  InputTypeCookie<R> &
+type ComputeInput<R extends RouteConfig> = InputTypeCookie<R> &
   InputTypeForm<R> &
-  InputTypeJson<R>
+  InputTypeHeader<R> &
+  InputTypeJson<R> &
+  InputTypeParam<R> &
+  InputTypeQuery<R>
 
 // When the route pins response content types, only a `TypedResponse` may be returned.
 type PinsResponseContent<R extends RouteConfig> = R extends {
@@ -299,48 +299,58 @@ type PinsResponseContent<R extends RouteConfig> = R extends {
 type HandlerReturn<R extends RouteConfig> =
   PinsResponseContent<R> extends true
     ? MaybePromise<RouteConfigToTypedResponse<R>>
-    : MaybePromise<RouteConfigToTypedResponse<R>> | MaybePromise<Response>
+    : MaybePromise<Response> | MaybePromise<RouteConfigToTypedResponse<R>>
 
 // Like `HandlerReturn`, but for hooks, which may also return `undefined`.
 type HookReturn<R extends RouteConfig> =
   PinsResponseContent<R> extends true
     ? MaybePromise<RouteConfigToTypedResponse<R>> | undefined
-    : MaybePromise<RouteConfigToTypedResponse<R>> | MaybePromise<Response> | undefined
+    : MaybePromise<Response> | MaybePromise<RouteConfigToTypedResponse<R>> | undefined
+
+interface BodyValidatorEntry {
+  matches: (contentType: string) => boolean
+  target: 'form' | 'json'
+  validator: MiddlewareHandler
+}
 
 /** The request-body targets Hono validates, each with the Content-Types it covers. */
 const BODY_TARGETS = [
-  ['json', isJSONContentType],
-  ['form', isFormContentType],
-] as const satisfies readonly (readonly ['json' | 'form', (contentType: string) => boolean])[]
-
-/**
- * When the body is optional, only run validation if the request's Content-Type matches;
- * otherwise treat the body as empty so handlers still get `c.req.valid(...)`.
- */
-const optionalBodyValidator = (
-  target: 'json' | 'form',
-  validator: MiddlewareHandler,
-  matches: (contentType: string) => boolean
-): MiddlewareHandler => {
-  return async (c, next) => {
-    const contentType = c.req.header('content-type')
-    if (contentType && matches(contentType)) {
-      return await validator(c, next)
+    ['json', isJSONContentType],
+    ['form', isFormContentType],
+  ] as const satisfies readonly (readonly ['form' | 'json', (contentType: string) => boolean])[],
+  /**
+   * When the body is optional, only run validation if the request's Content-Type matches;
+   * otherwise treat the body as empty so handlers still get `c.req.valid(...)`.
+   */
+  optionalBodyValidator = (
+    target: 'form' | 'json',
+    validator: MiddlewareHandler,
+    matches: (contentType: string) => boolean
+  ): MiddlewareHandler => {
+    return async (c, next) => {
+      const contentType = c.req.header('content-type')
+      if (contentType != null && contentType.length > 0 && matches(contentType)) {
+        return validator(c, next)
+      }
+      c.req.addValidatedData(target, {})
+      await next()
     }
-    c.req.addValidatedData(target, {})
-    await next()
   }
-}
 
 export class OpenAPIHono<
   E extends Env = Env,
-  S extends Schema = {},
+  S extends Schema = EmptyObject,
   BasePath extends string = '/',
 > extends Hono<E, S, BasePath> {
-  openAPIRegistry: OpenAPIRegistry
   defaultHook?: OpenAPIHonoOptions<E>['defaultHook']
-  #parentApp?: OpenAPIHono<any, any, any>
+  declare notFound: (handler: NotFoundHandler<E>) => OpenAPIHono<E, S, BasePath>
+  // Type overrides to return OpenAPIHono instead of Hono
+  declare onError: (handler: ErrorHandler<E>) => OpenAPIHono<E, S, BasePath>
+  openAPIRegistry: OpenAPIRegistry
+
   #jsonSchemaTargets: NonNullable<OpenAPIHonoOptions<E>['jsonSchemaTargets']>
+
+  #parentApp?: OpenAPIHono<any, any, any>
 
   constructor(init?: HonoInit<E>) {
     super(init)
@@ -349,21 +359,71 @@ export class OpenAPIHono<
     this.#jsonSchemaTargets = init?.jsonSchemaTargets ?? {}
   }
 
-  #resolveDefaultHook(): OpenAPIHonoOptions<any>['defaultHook'] {
-    if (this.defaultHook) {
-      return this.defaultHook
-    }
-    const seen = new Set<OpenAPIHono<any, any, any>>([this])
-    let parent = this.#parentApp
-    while (parent && !seen.has(parent)) {
-      if (parent.defaultHook) {
-        return parent.defaultHook
-      }
-      seen.add(parent)
-      parent = parent.#parentApp
-    }
-    return undefined
+  override basePath<SubPath extends string>(
+    path: SubPath
+  ): OpenAPIHono<E, S, MergePath<BasePath, SubPath>> {
+    const cloned = super.basePath(path),
+      newApp = new OpenAPIHono<E, S, MergePath<BasePath, SubPath>>({
+        ...(this.defaultHook ? { defaultHook: this.defaultHook } : {}),
+        jsonSchemaTargets: this.#jsonSchemaTargets,
+      })
+    newApp.router = cloned.router
+    newApp.routes = cloned.routes
+    newApp.openAPIRegistry = this.openAPIRegistry
+    newApp.#parentApp = this.#parentApp ?? this
+    const { getPath } = cloned,
+      clonedInternal = cloned as unknown as { _basePath: string; errorHandler: ErrorHandler<E> }
+    Object.assign(newApp, {
+      _basePath: clonedInternal._basePath,
+      errorHandler: clonedInternal.errorHandler,
+      getPath,
+    })
+    return newApp
   }
+
+  doc = <P extends string>(
+    path: P,
+    configureObject: OpenAPIObjectConfigure<E, P>,
+    documentOptions?: OpenAPIDocumentOptions
+  ): OpenAPIHono<
+    E,
+    S & ToSchema<'get', MergePath<BasePath, P>, EmptyObject, EmptyObject>,
+    BasePath
+  > => {
+    this.get(path, (c) => {
+      const objectConfig =
+        typeof configureObject === 'function' ? configureObject(c) : configureObject
+      return c.json(this.getOpenAPIDocument(objectConfig, documentOptions))
+    })
+    return this
+  }
+
+  doc31 = <P extends string>(
+    path: P,
+    configureObject: OpenAPIObjectConfigure<E, P>,
+    documentOptions?: OpenAPIDocumentOptions
+  ): OpenAPIHono<
+    E,
+    S & ToSchema<'get', MergePath<BasePath, P>, EmptyObject, EmptyObject>,
+    BasePath
+  > => {
+    this.get(path, (c) => {
+      const objectConfig =
+        typeof configureObject === 'function' ? configureObject(c) : configureObject
+      return c.json(this.getOpenAPI31Document(objectConfig, documentOptions))
+    })
+    return this
+  }
+
+  getOpenAPI31Document = (
+    objectConfig: OpenAPIObjectConfig,
+    documentOptions?: OpenAPIDocumentOptions
+  ): OpenAPIV31Object => this.#generate('3.1', objectConfig, documentOptions)
+
+  getOpenAPIDocument = (
+    objectConfig: OpenAPIObjectConfig,
+    documentOptions?: OpenAPIDocumentOptions
+  ): OpenAPIObject => this.#generate('3.0', objectConfig, documentOptions) as OpenAPIObject
 
   /**
    *
@@ -401,46 +461,44 @@ export class OpenAPIHono<
     I extends Input = ComputeInput<R>,
     P extends string = ConvertPathType<R['path']>,
   >(
-    { middleware: routeMiddleware, hide, ...route }: R,
+    { hide, middleware: routeMiddleware, ...route }: R,
     handler: Handler<
       // use the env from the middleware if it's defined
-      R['middleware'] extends MiddlewareHandler[] | MiddlewareHandler
-        ? RouteMiddlewareParams<R>['env'] & E
+      R['middleware'] extends MiddlewareHandler | MiddlewareHandler[]
+        ? E & RouteMiddlewareParams<R>['env']
         : E,
       P,
       I,
       HandlerReturn<R>
     >,
-    hook: Hook<I, E, P, HookReturn<R>> | undefined = undefined // eslint-disable-line @typescript-eslint/no-useless-default-assignment
+    hook?: Hook<I, E, P, HookReturn<R>> | undefined
   ): OpenAPIHono<
     E,
     S & ToSchema<R['method'], MergePath<BasePath, P>, I, RouteConfigToTypedResponse<R>>,
     BasePath
   > => {
     if (!hide) {
-      this.openAPIRegistry.registerPath(route as RouteConfig)
+      this.openAPIRegistry.registerPath(route)
     }
 
     const effectiveHook: Hook<I, E, P, HookReturn<R>> = hook ??
-    ((result, c) => {
-      const resolved = this.#resolveDefaultHook()
-      return resolved?.(result, c) as HookReturn<R> | undefined
-    })
-
-    const validate = (target: keyof ValidationTargets, schema: unknown) => {
-      // A hand-written JSON Schema describes the document but cannot validate anything.
-      if (!isStandardJSONSchema(schema)) {
-        return undefined
+      ((result, c) => {
+        const resolved = this.#resolveDefaultHook()
+        return resolved?.(result, c) as HookReturn<R> | undefined
+      }),
+      validate = (target: keyof ValidationTargets, schema: unknown) => {
+        // A hand-written JSON Schema describes the document but cannot validate anything.
+        if (!isStandardJSONSchema(schema)) {
+          return undefined
+        }
+        return sValidator(target, schema, effectiveHook as never) as MiddlewareHandler
+      },
+      validators: MiddlewareHandler[] = [],
+      push = (validator: MiddlewareHandler | undefined) => {
+        if (validator) {
+          validators.push(validator)
+        }
       }
-      return sValidator(target, schema, effectiveHook as never) as MiddlewareHandler
-    }
-
-    const validators: MiddlewareHandler[] = []
-    const push = (validator: MiddlewareHandler | undefined) => {
-      if (validator) {
-        validators.push(validator)
-      }
-    }
 
     push(validate('query', route.request?.query))
     push(validate('param', route.request?.params))
@@ -451,8 +509,9 @@ export class OpenAPIHono<
     }
     push(validate('cookie', route.request?.cookies))
 
-    const bodyContent = route.request?.body?.content
-    const bodyRequired = route.request?.body?.required
+    const bodyContent = route.request?.body?.content,
+      bodyEntries: BodyValidatorEntry[] = [],
+      bodyRequired = route.request?.body?.required
 
     for (const [mediaType, media] of Object.entries(bodyContent ?? {})) {
       if (!media) {
@@ -464,7 +523,24 @@ export class OpenAPIHono<
         }
         const validator = validate(target, media.schema)
         if (validator) {
-          push(bodyRequired ? validator : optionalBodyValidator(target, validator, matches))
+          bodyEntries.push({ matches, target, validator })
+        }
+      }
+    }
+
+    if (bodyEntries.length === 1 && bodyEntries[0] != null) {
+      const { matches, target, validator } = bodyEntries[0]
+      push(bodyRequired ? validator : optionalBodyValidator(target, validator, matches))
+    } else if (bodyEntries.length > 1) {
+      if (bodyRequired) {
+        push(async (c, next) => {
+          const contentType = c.req.header('content-type') ?? '',
+            matched = bodyEntries.find((entry) => entry.matches(contentType)) ?? bodyEntries[0]
+          return matched.validator(c, next)
+        })
+      } else {
+        for (const { matches, target, validator } of bodyEntries) {
+          push(optionalBodyValidator(target, validator, matches))
         }
       }
     }
@@ -473,71 +549,12 @@ export class OpenAPIHono<
 
     this.on(
       [route.method],
-      [route.path.replaceAll(/\/{(.+?)}/g, '/:$1')],
+      [route.path.replaceAll(/\{([^}]+)\}/g, ':$1')],
       ...middleware,
       ...validators,
       handler
     )
     return this
-  }
-
-  #generate(
-    version: '3.0' | '3.1',
-    objectConfig: OpenAPIObjectConfig,
-    documentOptions?: OpenAPIDocumentOptions
-  ): OpenAPIV31Object {
-    const document = generateDocument(
-      this.openAPIRegistry.definitions,
-      objectConfig,
-      version,
-      documentOptions?.jsonSchemaTargets ?? this.#jsonSchemaTargets[version]
-    )
-    const basePath = (this as unknown as { _basePath?: string })._basePath
-    return basePath ? addBasePathToDocument(document, basePath) : document
-  }
-
-  getOpenAPIDocument = (
-    objectConfig: OpenAPIObjectConfig,
-    documentOptions?: OpenAPIDocumentOptions
-  ): OpenAPIObject => this.#generate('3.0', objectConfig, documentOptions) as OpenAPIObject
-
-  getOpenAPI31Document = (
-    objectConfig: OpenAPIObjectConfig,
-    documentOptions?: OpenAPIDocumentOptions
-  ): OpenAPIV31Object => this.#generate('3.1', objectConfig, documentOptions)
-
-  doc = <P extends string>(
-    path: P,
-    configureObject: OpenAPIObjectConfigure<E, P>,
-    documentOptions?: OpenAPIDocumentOptions
-  ): OpenAPIHono<E, S & ToSchema<'get', MergePath<BasePath, P>, {}, {}>, BasePath> => {
-    this.get(path, (c) => {
-      const objectConfig =
-        typeof configureObject === 'function' ? configureObject(c) : configureObject
-      try {
-        return c.json(this.getOpenAPIDocument(objectConfig, documentOptions))
-      } catch (error) {
-        return c.json(error, 500)
-      }
-    })
-    return this as OpenAPIHono<E, S & ToSchema<'get', MergePath<BasePath, P>, {}, {}>, BasePath>
-  }
-
-  doc31 = <P extends string>(
-    path: P,
-    configureObject: OpenAPIObjectConfigure<E, P>,
-    documentOptions?: OpenAPIDocumentOptions
-  ): OpenAPIHono<E, S & ToSchema<'get', MergePath<BasePath, P>, {}, {}>, BasePath> => {
-    this.get(path, (c) => {
-      const objectConfig =
-        typeof configureObject === 'function' ? configureObject(c) : configureObject
-      try {
-        return c.json(this.getOpenAPI31Document(objectConfig, documentOptions))
-      } catch (error) {
-        return c.json(error, 500)
-      }
-    })
-    return this as OpenAPIHono<E, S & ToSchema<'get', MergePath<BasePath, P>, {}, {}>, BasePath>
   }
 
   override route<
@@ -559,24 +576,20 @@ export class OpenAPIHono<
     path: SubPath,
     app?: Hono<SubEnv, SubSchema, SubBasePath>
   ): OpenAPIHono<E, MergeSchemaPath<SubSchema, MergePath<BasePath, SubPath>> & S, BasePath> {
-    const pathForOpenAPI = path.replaceAll(/:([^\/]+)/g, '{$1}')
+    const pathForOpenAPI = path.replaceAll(/:([^/]+)/g, '{$1}')
     super.route(path, app as Hono<SubEnv, SubSchema, SubBasePath>)
 
     if (!(app instanceof OpenAPIHono)) {
-      return this as OpenAPIHono<
-        E,
-        MergeSchemaPath<SubSchema, MergePath<BasePath, SubPath>> & S,
-        BasePath
-      >
+      return this
     }
 
     app.#parentApp ??= this
 
     const subBasePath = (app as unknown as { _basePath: string })._basePath.replaceAll(
-      /:([^\/]+)/g,
-      '{$1}'
-    )
-    const prefix = (routePath: string) => mergePath(pathForOpenAPI, subBasePath, routePath)
+        /:([^/]+)/g,
+        '{$1}'
+      ),
+      prefix = (routePath: string) => mergePath(pathForOpenAPI, subBasePath, routePath)
 
     app.openAPIRegistry.definitions.forEach((def) => {
       switch (def.type) {
@@ -589,11 +602,17 @@ export class OpenAPIHono<
           return
 
         case 'route':
-          this.openAPIRegistry.registerPath({ ...def.route, path: prefix(def.route.path) })
+          this.openAPIRegistry.registerPath({
+            ...def.route,
+            path: prefix(def.route.path),
+          })
           return
 
         case 'webhook':
-          this.openAPIRegistry.registerWebhook({ ...def.webhook, path: prefix(def.webhook.path) })
+          this.openAPIRegistry.registerWebhook({
+            ...def.webhook,
+            path: prefix(def.webhook.path),
+          })
           return
 
         default: {
@@ -603,59 +622,63 @@ export class OpenAPIHono<
       }
     })
 
-    return this as OpenAPIHono<
-      E,
-      MergeSchemaPath<SubSchema, MergePath<BasePath, SubPath>> & S,
-      BasePath
-    >
+    return this
   }
 
-  override basePath<SubPath extends string>(
-    path: SubPath
-  ): OpenAPIHono<E, S, MergePath<BasePath, SubPath>> {
-    const cloned = super.basePath(path)
-    const newApp = new OpenAPIHono<E, S, MergePath<BasePath, SubPath>>({
-      ...(this.defaultHook ? { defaultHook: this.defaultHook } : {}),
-      jsonSchemaTargets: this.#jsonSchemaTargets,
-    })
-    newApp.router = cloned.router
-    newApp.routes = cloned.routes
-    const { getPath } = cloned
-
-    const clonedInternal = cloned as unknown as { errorHandler: ErrorHandler<E>; _basePath: string }
-    Object.assign(newApp, {
-      getPath,
-      errorHandler: clonedInternal.errorHandler,
-      _basePath: clonedInternal._basePath,
-    })
-    return newApp
+  #generate(
+    version: '3.0' | '3.1',
+    objectConfig: OpenAPIObjectConfig,
+    documentOptions?: OpenAPIDocumentOptions
+  ): OpenAPIV31Object {
+    const document = generateDocument(
+        this.openAPIRegistry.definitions,
+        objectConfig,
+        version,
+        documentOptions?.jsonSchemaTargets ?? this.#jsonSchemaTargets[version]
+      ),
+      basePath = (this as unknown as { _basePath?: string })._basePath
+    return basePath != null && basePath.length > 0
+      ? addBasePathToDocument(document, basePath)
+      : document
   }
 
-  // Type overrides to return OpenAPIHono instead of Hono
-  declare onError: (handler: ErrorHandler<E>) => OpenAPIHono<E, S, BasePath>
-  declare notFound: (handler: NotFoundHandler<E>) => OpenAPIHono<E, S, BasePath>
+  #resolveDefaultHook(): OpenAPIHonoOptions<any>['defaultHook'] {
+    if (this.defaultHook) {
+      return this.defaultHook
+    }
+    const seen = new Set<OpenAPIHono<any, any, any>>([this])
+    let parent = this.#parentApp
+    while (parent && !seen.has(parent)) {
+      if (parent.defaultHook) {
+        return parent.defaultHook
+      }
+      seen.add(parent)
+      parent = parent.#parentApp
+    }
+    return undefined
+  }
 }
 
-type RoutingPath<P extends string> = P extends `${infer Head}/{${infer Param}}${infer Tail}`
-  ? `${Head}/:${Param}${RoutingPath<Tail>}`
+type RoutingPath<P extends string> = P extends `${infer Head}{${infer Param}}${infer Tail}`
+  ? `${Head}:${Param}${RoutingPath<Tail>}`
   : P
 
-export const createRoute = <R extends RouteConfig>(
+export function createRoute<R extends RouteConfig>(
   routeConfig: R
 ): R & {
-  getRoutingPath(): RoutingPath<R['path']>
-} => {
+  getRoutingPath: () => RoutingPath<R['path']>
+} {
   const route = {
     ...routeConfig,
     getRoutingPath(): RoutingPath<R['path']> {
-      return routeConfig.path.replaceAll(/\/{(.+?)}/g, '/:$1') as RoutingPath<R['path']>
+      return routeConfig.path.replaceAll(/\{([^}]+)\}/g, ':$1') as RoutingPath<R['path']>
     },
   }
   return Object.defineProperty(route, 'getRoutingPath', { enumerable: false })
 }
 
-export { OpenAPIRegistry, TARGETS, isStandardJSONSchema }
-export type { ComponentType, Definition, OpenAPIObjectConfig } from './generator'
+export { isStandardJSONSchema, OpenAPIRegistry, TARGETS }
+export type { ComponentType, Definition, OpenAPIObjectConfig } from './generator.ts'
 export type {
   ContentObject,
   MediaTypeObject,
@@ -664,25 +687,25 @@ export type {
   ResponseConfig,
   RouteConfig,
   RouteSchema,
-} from './route-config'
-export type { JSONSchema, JSONSchemaTarget, StandardOpenAPISchema } from './standard-schema'
+} from './route-config.ts'
+export type { JSONSchema, JSONSchemaTarget, StandardOpenAPISchema } from './standard-schema.ts'
 
 function addBasePathToDocument<T extends { paths?: Record<string, unknown> }>(
   document: T,
   basePath: string
 ): T {
-  const normalizedBasePath = basePath.replaceAll(/:([^\/]+)/g, '{$1}')
-  const updatedPaths: Record<string, unknown> = {}
+  const normalizedBasePath = basePath.replaceAll(/:([^/]+)/g, '{$1}'),
+    updatedPaths: Record<string, unknown> = {}
 
   for (const [path, pathItem] of Object.entries(document.paths ?? {})) {
     updatedPaths[mergePath(normalizedBasePath, path)] = pathItem
   }
 
-  return { ...document, paths: updatedPaths } as T
+  return { ...document, paths: updatedPaths }
 }
 
 function isJSONContentType(contentType: string) {
-  return /^application\/([a-z-\.]+\+)?json/.test(contentType)
+  return /^application\/(?:[a-z-.]+\+)?json/.test(contentType)
 }
 
 function isFormContentType(contentType: string) {

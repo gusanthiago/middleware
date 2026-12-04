@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Env, MiddlewareHandler } from 'hono'
 
 /** `Promise<T> | T`. */
@@ -22,8 +21,8 @@ export type OfHandlerType<T extends MiddlewareHandler> =
   T extends MiddlewareHandler<infer E, infer P, infer I>
     ? {
         env: E
-        path: P
         input: I
+        path: P
       }
     : never
 
@@ -41,7 +40,7 @@ export type MiddlewareToHandlerType<M extends MiddlewareHandler<any, any, any>[]
               MiddlewareHandler<
                 DeepSimplify<OfHandlerType<First>['env'] & OfHandlerType<Second>['env']>, // Combine envs
                 OfHandlerType<First>['path'], // Keep path from First
-                OfHandlerType<First>['input'] // Keep input from First
+                OfHandlerType<First>['input']
               >,
               ...Rest,
             ]
@@ -54,7 +53,7 @@ export type MiddlewareToHandlerType<M extends MiddlewareHandler<any, any, any>[]
     : MiddlewareHandler<Env>
 
 /** Normalizes an optional single value or array into an array. */
-export const toArray = <T>(value: T | T[] | undefined): T[] => {
+export function toArray<T>(value: T | T[] | undefined): T[] {
   if (value === undefined) {
     return []
   }
@@ -62,7 +61,7 @@ export const toArray = <T>(value: T | T[] | undefined): T[] => {
 }
 
 /** Serializes a value so two structurally equal values compare equal regardless of key order. */
-export const stableStringify = (value: unknown): string => {
+export function stableStringify(value: unknown): string {
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value) ?? 'null'
   }
