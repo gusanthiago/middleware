@@ -6,8 +6,8 @@ import type { StandardJSONSchemaV1, StandardSchemaV1 } from '@standard-schema/sp
  * `toStandardJsonSchema()`. See https://standardschema.dev/json-schema.
  */
 export interface StandardOpenAPISchema<Input = unknown, Output = Input> {
-  readonly '~standard': StandardSchemaV1.Props<Input, Output> &
-    StandardJSONSchemaV1.Props<Input, Output>
+  readonly '~standard': StandardJSONSchemaV1.Props<Input, Output> &
+    StandardSchemaV1.Props<Input, Output>
 }
 
 /** A JSON Schema dialect a Standard Schema library may be asked to emit. */
@@ -20,7 +20,7 @@ export type JSONSchema = Record<string, unknown>
 export type SchemaKind = 'input' | 'output'
 
 /** Whether the value validates and describes itself as JSON Schema, whichever library made it. */
-export const isStandardJSONSchema = (x: unknown): x is StandardOpenAPISchema => {
+export function isStandardJSONSchema(x: unknown): x is StandardOpenAPISchema {
   // `function` is allowed: `type({ ... })` returns a callable with `~standard` hung off it.
   if ((typeof x !== 'object' && typeof x !== 'function') || x === null) {
     return false
@@ -35,11 +35,11 @@ export const isStandardJSONSchema = (x: unknown): x is StandardOpenAPISchema => 
 }
 
 /** Converts to JSON Schema, trying each target until one is accepted; reports all rejections. */
-export const toJSONSchema = (
+export function toJSONSchema(
   schema: StandardOpenAPISchema,
   kind: SchemaKind,
   targets: JSONSchemaTarget[]
-): JSONSchema => {
+): JSONSchema {
   const errors: string[] = []
 
   for (const target of targets) {
